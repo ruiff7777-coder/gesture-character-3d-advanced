@@ -45,6 +45,8 @@ const HAND_MODEL_BASE = './public/vendor/mediapipe'
 const HAND_MODEL_MODULE = `${HAND_MODEL_BASE}/vision_bundle.mjs`
 const HAND_WASM_BASE = `${HAND_MODEL_BASE}/wasm`
 const HAND_MODEL_ASSET = `${HAND_MODEL_BASE}/models/hand_landmarker.task`
+const HAND_CDN_WASM_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm'
+const HAND_CDN_MODEL_ASSET = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task'
 const FINGERTIP_INDEXES = [4, 8, 12, 16, 20]
 
 function setCharacterState(next, sourceGesture = 'none') {
@@ -167,18 +169,26 @@ async function initHandLandmarker() {
   if (!handLandmarkerPromise) {
     handLandmarkerPromise = withTimeout(import(HAND_MODEL_MODULE), 12000, '加载手势识别脚本')
       .then(async ({ FilesetResolver, HandLandmarker }) => {
-        const vision = await withTimeout(FilesetResolver.forVisionTasks(HAND_WASM_BASE), 12000, '加载手势识别 WASM')
-        handLandmarker = await withTimeout(HandLandmarker.createFromOptions(vision, {
-          baseOptions: {
-            modelAssetPath: HAND_MODEL_ASSET,
-            delegate: 'CPU',
-          },
-          runningMode: 'VIDEO',
-          numHands: 1,
-          minHandDetectionConfidence: .52,
-          minHandPresenceConfidence: .52,
-          minTrackingConfidence: .5,
-        }), 16000, '加载手部关键点模型')
+        const createDetector = async (wasmBase, modelAssetPath, label) => {
+          const vision = await withTimeout(FilesetResolver.forVisionTasks(wasmBase), 12000, `加载${label}识别 WASM`)
+          return withTimeout(HandLandmarker.createFromOptions(vision, {
+            baseOptions: {
+              modelAssetPath,
+              delegate: 'CPU',
+            },
+            runningMode: 'VIDEO',
+            numHands: 1,
+            minHandDetectionConfidence: .52,
+            minHandPresenceConfidence: .52,
+            minTrackingConfidence: .5,
+          }), 18000, `加载${label}手部关键点模型`)
+        }
+        try {
+          handLandmarker = await createDetector(HAND_WASM_BASE, HAND_MODEL_ASSET, '本地')
+        } catch (localError) {
+          console.warn('Local hand landmark model failed, falling back to CDN:', localError)
+          handLandmarker = await createDetector(HAND_CDN_WASM_BASE, HAND_CDN_MODEL_ASSET, '备用')
+        }
         usingFallbackVision = false
         return handLandmarker
       })
@@ -434,7 +444,7 @@ cameraAction.addEventListener('click', async () => {
       if (cameraState !== 'active') return
       const detail = detector ? '五指点位识别中 · 画面不会上传' : '指尖模型不可用 · 请检查网络后重试'
       setCameraState('active', detail)
-      if (!detector) gestureCopy.textContent = '无法加载指尖模型，已停止肤色方框识别'
+      if (!detector) gestureCopy.textContent = '无法加载指尖模型，请刷新或检查网络后重试'
     })
     visionFrame = requestAnimationFrame(visionLoop)
   } catch (error) {
